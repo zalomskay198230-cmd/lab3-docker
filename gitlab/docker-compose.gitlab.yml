@@ -1,0 +1,59 @@
+version: "3.9"                                  # Версия формата docker-compose
+
+services:
+  gitlab:                                       # Основной сервис GitLab
+    image: gitlab/gitlab-ce:latest              # Официальный образ GitLab Community Edition
+    container_name: lab3_gitlab                 # Имя контейнера
+    restart: always                             # Перезапускать при сбое
+    hostname: gitlab                            # Внутренний hostname в docker-сети
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |                  # Конфигурация GitLab через переменную окружения
+        external_url 'http://gitlab'                       # Внешний URL с точки зрения GitLab (HTTP)
+        nginx['listen_port'] = 80                          # GitLab nginx слушает только HTTP-порт 80
+        nginx['listen_https'] = false                      # Внутренний nginx GitLab без HTTPS
+    volumes:
+      - gitlab_config:/etc/gitlab               # Том для конфигов GitLab
+      - gitlab_logs:/var/log/gitlab             # Том для логов GitLab
+      - gitlab_data:/var/opt/gitlab             # Том для данных GitLab
+    networks:
+      - gitlab_net                              # Внутренняя сеть gitlab_net
+    shm_size: "256m"                            # Shared memory для GitLab
+    security_opt:
+      - label=disable                           # Отключаем SELinux-метки для контейнера GitLab
+
+  gitlab_proxy:                                 # Nginx-прокси перед GitLab
+    image: nginx:1.27-alpine                    # Лёгкий образ nginx
+    container_name: lab3_gitlab_proxy           # Имя контейнера nginx-прокси
+    restart: always                             # Перезапускать при сбоях
+    ports:
+      - "9443:443"                              # HTTPS-сервис для GitLab наружу
+      - "9080:80"                               # HTTP (опционально, можно убрать)
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro,Z  # Наш конфиг nginx-прокси
+      - gitlab_proxy_logs:/var/log/nginx        # Том для логов nginx-прокси
+    secrets:
+      - source: gitlab_tls_cert                 # Секрет с TLS-сертификатом GitLab
+        mode: "0444"                            # Делаем секрет читаемым внутри контейнера
+      - source: gitlab_tls_key                  # Секрет с приватным TLS-ключом
+        mode: "0444"                            # Делаем ключ читаемым внутри контейнера
+    networks:
+      - gitlab_net                              # Та же сеть, что и у GitLab
+    depends_on:
+      - gitlab                                  # Сначала стартует GitLab
+    security_opt:
+      - label=disable                           # Отключаем SELinux-метки (чтобы secrets читались)
+
+networks:
+  gitlab_net:                                   # Внутренняя сеть для GitLab и nginx-прокси
+
+volumes:
+  gitlab_config:                                # Том для /etc/gitlab
+  gitlab_logs:                                  # Том для /var/log/gitlab
+  gitlab_data:                                  # Том для /var/opt/gitlab
+  gitlab_proxy_logs:                            # Том для логов nginx-прокси
+
+secrets:
+  gitlab_tls_cert:                              # Секрет с публичным TLS-сертификатом GitLab
+    file: ../secrets/gitlab.crt                 # Путь к сертификату на хосте
+  gitlab_tls_key:                               # Секрет с приватным TLS-ключом GitLab
+    file: ../secrets/gitlab.key                 # Путь к ключу на хосте
